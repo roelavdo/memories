@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="sq">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Plan · Roel</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:wght@500&family=Hanken+Grotesk:wght@400;600&display=swap">
+<style>
+:root{--bg:#fff;--ink:#111;--muted:#6b6b6b;--line:#dadada}
+body{margin:0 auto;max-width:34rem;padding:20px 16px 48px;background:var(--bg);color:var(--ink);font:16px/1.5 "Hanken Grotesk",system-ui,sans-serif}
+h1,h2{font-family:"Bodoni Moda",Georgia,serif;font-weight:500;margin:24px 0 8px}
+a{color:inherit}
+input,button{font:inherit;box-sizing:border-box;border:1px solid var(--line);border-radius:8px;padding:9px;background:var(--bg);color:var(--ink);min-width:0}
+input{width:100%}button{cursor:pointer}button.p{background:var(--ink);color:var(--bg)}
+form{display:grid;gap:8px}
+ul{list-style:none;padding:0;margin:0}
+li{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
+li span{flex:1 1 12rem}small{display:block;color:var(--muted)}
+[hidden]{display:none!important}
+#msg{font-weight:600;min-height:1.5em}
+</style>
+</head>
+<body>
+<a href="/">← Kujtimet</a>
+<h1>Plan</h1>
+<p id="msg" role="status"></p>
+
+<section id="guest">
+<h2>Rezervo një xhiro</h2>
+<form onsubmit="return false"><input id="gName" placeholder="Emri yt" maxlength="40" aria-label="Emri yt"><input id="gContact" placeholder="Telefoni ose Instagrami" maxlength="80" aria-label="Kontakti"><input id="gNote" placeholder="Mesazh (opsional)" maxlength="160" aria-label="Mesazh"></form>
+<ul id="free"></ul>
+<h2>Hyr si Roel</h2>
+<form id="login"><input id="pass" type="password" placeholder="Fjalëkalimi" autocomplete="current-password" aria-label="Fjalëkalimi" required><button>Hyr</button></form>
+</section>
+
+<main id="owner" hidden>
+<h2>Kërkesat</h2><ul id="reqs"></ul>
+<h2>Kalendari</h2>
+<form id="fCal"><input id="cDate" type="date" required aria-label="Data"><input id="cTime" type="time" required aria-label="Ora"><input id="cText" placeholder="Vendi ose plani" maxlength="80" aria-label="Vendi ose plani"><button class="p" value="slots">Orar i lirë</button><button value="plans">Plan vetëm për mua</button></form>
+<ul id="cal"></ul>
+<h2>Detyrat</h2>
+<form id="fTask"><input id="tText" placeholder="Detyra" required maxlength="100" aria-label="Detyra"><button>Shto</button></form>
+<ul id="tasks"></ul>
+<h2>Shokët</h2>
+<form id="fFriend"><input id="fName" placeholder="Emri" required maxlength="40" aria-label="Emri"><label>Ditëlindja (opsionale)<input id="fBday" type="date"></label><button>Shto</button></form>
+<ul id="friends"></ul>
+<h2>Ndaj faturën</h2>
+<form onsubmit="return false"><input id="sum" type="number" min="0" placeholder="Totali" aria-label="Totali"><input id="n" type="number" min="1" value="2" aria-label="Sa veta"><b id="split"></b></form>
+</main>
+
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+let pass="",state,requests=[],busy=false;
+const say=t=>$("msg").textContent=t;
+const newId=()=>crypto.randomUUID();
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const nice=d=>d.split("-").reverse().join(".");
+async function api(body){
+  const r=await fetch("/api/plan",body?{method:"POST",headers:{"Content-Type":"application/json","x-admin-password":pass},body:JSON.stringify(body)}:{cache:"no-store"});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(j.error||"Diçka shkoi keq.");
+  return j;
+}
+function row(title,sub,buttons){
+  const li=document.createElement("li"),s=document.createElement("span"),m=document.createElement("small");
+  s.textContent=title;m.textContent=sub||"";s.append(m);li.append(s);
+  for(const[text,fn]of buttons){const b=document.createElement("button");b.type="button";b.textContent=text;b.onclick=fn;li.append(b)}
+  return li;
+}
+const fill=(id,rows,empty)=>$(id).replaceChildren(...(rows.length?rows:[row(empty,"",[])]));
+const byTime=(a,b)=>(a.date+a.time).localeCompare(b.date+b.time);
+
+async function loadFree(){
+  const{slots}=await api();
+  fill("free",slots.sort(byTime).map(x=>row(nice(x.date)+" "+x.time,x.place,[["Rezervo",async()=>{
+    try{await api({action:"book",slot:x.id,name:$("gName").value,contact:$("gContact").value,note:$("gNote").value});say("Kërkesa u dërgua. Do të të kontaktoj.")}
+    catch(e){say(e.message)}
+  }]])),"Për momentin s'ka orare të lira.");
+}
+
+// One request at a time, so a quick second click cannot overwrite the first.
+async function send(body,ok){
+  if(busy){say("Prit pak…");return false}
+  busy=true;say("Po ruhet…");
+  try{const j=await api(body);state=j.state;requests=j.requests;say(ok||"");render();return true}
+  catch(e){say(e.message);return false}
+  finally{busy=false}
+}
+const change=fn=>{const next=structuredClone(state);fn(next);return send({action:"save",state:next},"U ruajt.")};
+const drop=(k,id)=>()=>{if(confirm("Ta fshij?"))change(s=>s[k]=s[k].filter(x=>x.id!==id))};
+
+async function accept(r){
+  if(await change(s=>{const x=s.slots.find(x=>x.id===r.slot);if(x)x.who=r.name+" ("+r.contact+")"}))await send({action:"dismiss",path:r.path},"U konfirmua. Njoftoje: "+r.contact);
+}
+function render(){
+  fill("reqs",requests.map(r=>{const x=state.slots.find(x=>x.id===r.slot);
+    const buttons=[["Refuzo",()=>send({action:"dismiss",path:r.path})]];
+    if(x&&!x.who)buttons.unshift(["Prano",()=>accept(r)]);
+    return row(r.name+" · "+r.contact,[x?nice(x.date)+" "+x.time:"orari u fshi",x&&x.who?"i zënë":"",r.note].filter(Boolean).join(" · "),buttons)}),"Asnjë kërkesë.");
+  const cal=[...state.slots.map(x=>({...x,k:"slots"})),...state.plans.map(x=>({...x,k:"plans"}))].filter(x=>x.date>=today()).sort(byTime);
+  fill("cal",cal.map(x=>row(nice(x.date)+" "+x.time+" "+(x.place||""),x.k==="plans"?"Vetëm ti":x.who?"Me "+x.who:"E lirë",[["Fshi",drop(x.k,x.id)]])),"Kalendari është bosh.");
+  fill("tasks",state.tasks.map(x=>row((x.done?"✓ ":"")+x.title,"",[[x.done?"Rikthe":"U krye",()=>change(s=>{const t=s.tasks.find(t=>t.id===x.id);t.done=!t.done})],["Fshi",drop("tasks",x.id)]])),"Asnjë detyrë.");
+  fill("friends",state.friends.map(x=>row(x.name,[x.met?"Takimi i fundit: "+nice(x.met):"Ende pa takim",x.bday?"Ditëlindja: "+nice(x.bday.slice(5)):""].filter(Boolean).join(" · "),[["U takuam sot",()=>change(s=>s.friends.find(f=>f.id===x.id).met=today())],["Fshi",drop("friends",x.id)]])),"Asnjë shok ende.");
+}
+$("login").onsubmit=async e=>{e.preventDefault();pass=$("pass").value;
+  if(await send({action:"load"})){$("guest").hidden=true;$("owner").hidden=false;$("pass").value=""}};
+$("fCal").onsubmit=async e=>{e.preventDefault();const k=e.submitter?.value||"slots";
+  if(await change(s=>s[k].push({id:newId(),date:$("cDate").value,time:$("cTime").value,place:$("cText").value.trim()})))$("cText").value=""};
+$("fTask").onsubmit=async e=>{e.preventDefault();if(await change(s=>s.tasks.push({id:newId(),title:$("tText").value.trim(),done:false})))$("fTask").reset()};
+$("fFriend").onsubmit=async e=>{e.preventDefault();if(await change(s=>s.friends.push({id:newId(),name:$("fName").value.trim(),bday:$("fBday").value})))$("fFriend").reset()};
+$("sum").oninput=$("n").oninput=()=>{const a=+$("sum").value,n=Math.floor(+$("n").value);$("split").textContent=a>0&&n>0?"Secili paguan "+Math.ceil(a/n*100)/100:""};
+$("cDate").value=today();$("cDate").min=today();$("cTime").value="19:00";
+loadFree().catch(e=>say(e.message));
+})();
+</script>
+</body>
+</html>
